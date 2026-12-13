@@ -1,9 +1,11 @@
-"""FastAPI service: the chat page, POST /ask, GET /schema, GET /health."""
+"""FastAPI service: the built React page, POST /ask, POST /ask/stream, GET /schema, GET /health."""
+import json
+import logging
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -14,7 +16,7 @@ from .sqlguard import schema_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("DB_PATH", os.path.join(HERE, "..", "data", "store.db"))
-STATIC = os.path.join(HERE, "..", "static")
+STATIC = os.path.join(HERE, "..", "frontend", "dist")          # made by `npm run build` in frontend/
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -35,6 +37,12 @@ class AskResponse(BaseModel):
     steps: int = 0
     queries_run: int = 0
     queries_blocked: int = 0
+
+
+def response_for(r):
+    return AskResponse(answer=r.answer, refused=r.refused, category=r.category, sql=r.sql, columns=r.columns,
+                       rows=r.rows, truncated=r.truncated, steps=r.steps, queries_run=r.queries_run,
+                       queries_blocked=r.queries_blocked)
 
 
 def build_agent():
@@ -73,7 +81,10 @@ def create_app(agent=None, limiter=None, budget=None, trust_proxy=None):
 
     @app.get("/", include_in_schema=False)
     def page():
-        return FileResponse(os.path.join(STATIC, "index.html"))
+        index = os.path.join(STATIC, "index.html")
+        if not os.path.exists(index):
+            return PlainTextResponse("The front end is not built. Run `npm ci && npm run build` in frontend/.", 503)
+        return FileResponse(index)
 
     @app.get("/health")
     def health():
@@ -83,18 +94,35 @@ def create_app(agent=None, limiter=None, budget=None, trust_proxy=None):
     def schema():
         return {"tables": [line for line in schema_text(DB_PATH).splitlines()]}
 
-    @app.post("/ask", response_model=AskResponse)
-    def ask(req: AskRequest, request: Request):
+    def take_quota(request):
         if not limiter.allow(client_key(request, trust_proxy)):
             raise HTTPException(429, "Too many questions from your address. Please wait a minute.")
         if not budget.take():
             raise HTTPException(429, "Today's question budget has been used up. Please try again tomorrow.")
-        r = app.state.agent.ask(req.question, req.session_id)
-        return AskResponse(answer=r.answer, refused=r.refused, category=r.category, sql=r.sql, columns=r.columns,
-                           rows=r.rows, truncated=r.truncated, steps=r.steps, queries_run=r.queries_run,
-                           queries_blocked=r.queries_blocked)
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    @app.post("/ask", response_model=AskResponse)
+    def ask(req: AskRequest, request: Request):
+        take_quota(request)
+        return response_for(app.state.agent.ask(req.question, req.session_id))
+
+    @app.post("/ask/stream")
+    def ask_stream(req: AskRequest, request: Request):
+        """The same loop as /ask, sent as one JSON object per line while it runs."""
+        take_quota(request)
+
+        def lines():
+            try:
+                for event, data in app.state.agent.run(req.question, req.session_id):
+                    body = response_for(data).model_dump() if event == "final" else data
+                    yield json.dumps({"type": event, **body}) + "\n"
+            except Exception:                        # the status line is already sent, so report it in the stream
+                logging.exception("stream failed")
+                yield json.dumps({"type": "failed", "detail": "Something went wrong. Please try again."}) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    app.mount("/assets", StaticFiles(directory=os.path.join(STATIC, "assets"), check_dir=False), name="assets")
     return app
 
 

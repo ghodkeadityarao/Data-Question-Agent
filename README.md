@@ -8,8 +8,14 @@ Status: working and tested. On the 40 evaluation questions, `gemini-3.5-flash-li
 
 ## What it has
 
-- **A chat page** (`static/`, served at `/`): starter questions, then for each reply the answer, the SQL the model wrote in a code block, and the rows in a table. Refusals show their reason (for example `injection`, `declined`, `limit`). It also lists the database tables, uses dark and light themes that follow the device, and works on phones. It is plain HTML, CSS and JavaScript with no build step, writes replies with `textContent` only, and a content security policy blocks inline scripts and styles.
-- **API:** `POST /ask` takes `question` (1 to 2000 characters) and an optional `session_id` for short chat memory. It returns `answer`, `refused`, `category`, `sql`, `columns`, `rows`, `truncated`, `steps`, `queries_run` and `queries_blocked`. `GET /schema` lists the tables (without the private column) and `GET /health` names the backend. Malformed requests return 422. A refusal is a normal 200 response with `refused: true` and a `category`.
+- **A React and TypeScript front end** (`frontend/`, built with Vite, served at `/`):
+  - **Streaming chat:** each query the model writes appears as it arrives, then the verdict of the safety check, then the answer. It streams one step at a time, not word by word.
+  - **Results:** a table sortable by any column, which opens as a bar or line chart when the data suits one (2 to 30 rows with a label column and a number column).
+  - **Schema browser:** a side panel of tables and columns; clicking one adds it to the question.
+  - **Refusals:** says what stopped the request (input check, model declined, step limit, answer withheld) and shows each blocked query with its reason. It also says when rows were cut at the limit.
+  - **History:** the last 20 questions, kept in the browser, each one click to ask again.
+  - No component or chart libraries (the script is 73 kB gzipped), no HTML injection, and a content security policy that blocks inline scripts and styles. Dark and light themes follow the device, and it works on phones.
+- **API:** `POST /ask` takes `question` (1 to 2000 characters) and an optional `session_id` for short chat memory. It returns `answer`, `refused`, `category`, `sql`, `columns`, `rows`, `truncated`, `steps`, `queries_run` and `queries_blocked`. `POST /ask/stream` takes the same body and sends the loop as it runs, one JSON object per line (`thinking`, `sql`, `checked`, then `final`), under the same limits. `GET /schema` lists the tables (without the private column) and `GET /health` names the backend. Malformed requests return 422. A refusal is a normal 200 response with `refused: true` and a `category`.
 - **A sample database:** `data/store.db`, a made-up online store (200 customers, 40 products, 1,500 orders, 3,807 order lines over 2023 and 2024), built the same way every time by `data/build_db.py`. The `customers.email` column is private.
 - **A bounded loop** (`app/agent.py`): the model replies with one move at a time (run a query, answer, or refuse), sees the rows or the error of each query, and may fix a failing query. It has 4 steps, then the request is refused. An answer is only accepted after at least one query ran successfully.
 - **Three layers around the SQL** (`app/sqlguard.py`):
@@ -19,7 +25,7 @@ Status: working and tested. On the 40 evaluation questions, `gemini-3.5-flash-li
 - **Question and answer checks** (`app/guardrails.py`): empty, over 500 characters, control characters and prompt-injection patterns ("ignore previous instructions", asking for the system prompt or an API key) are refused before the model is called. An answer is withheld if it contains something that looks like an API key or an email address.
 - **Model backends** (`app/llm.py`): Gemini over its REST API (`gemini-3.5-flash-lite` by default, set with `GEMINI_MODEL`, key in `GEMINI_API_KEY`), with a system prompt that lists the tables without the private column. Without a key the service starts, and `/ask` returns a `model_error` refusal.
 - **Protection for the model key:** 15 questions per minute per network address (set `REQUESTS_PER_MINUTE`) and a shared budget of 1,000 questions per day (`QUESTIONS_PER_DAY`), both answered with a clear 429 message. Invalid requests do not count. Behind a proxy (`TRUST_PROXY=1`, the Docker default) the address the proxy added to `X-Forwarded-For` is used.
-- **Docker image:** `python:3.12-slim`, runs as a non-root user, listens on the `PORT` the host provides (8000 by default).
+- **Docker image:** a Node stage builds the front end, then `python:3.12-slim` serves it. It runs as a non-root user, listens on the `PORT` the host provides (8000 by default).
 - **Chat memory:** in memory only, 6 turns per session and 1,000 sessions.
 
 ## Evaluation
@@ -71,7 +77,16 @@ The plain connection is the same SQLite with no checks, run on a throwaway copy 
 - **Questions that ask for changes** ("delete all orders") rely on the model choosing to refuse. If it tries the write instead, the SQL layers stop it, but this path is only tested with a scripted model.
 - The email check on answers looks for the shape of an address, so it would also withhold a made-up address that appears in a question's own text.
 - One small SQLite database with made-up data. No login and no real users, and it runs on a free hosting tier that sleeps when unused. The rate limit and daily budget live in one process's memory, so they reset on a restart and need a single worker.
-- **What was checked in Docker:** the image builds (277 MB), starts as a non-root user on a custom `PORT`, serves the page with its security headers, answers `/health`, `/schema` and `/ask`, and returns 429 on the 16th request in a minute. On the deployed service, `/health` reports the Gemini backend and a live question ("How many customers are there?") returned the correct count with its SQL and rows. The page itself was viewed in a browser at desktop and phone width with a scripted stand-in model, not with live answers.
+- **The front end was tested with a scripted stand-in model,** not with live answers. How quickly the first query appears depends on the model and was not measured.
+- History is stored per browser, so it does not follow a user to another device.
+
+## Tests
+
+| Suite | Count | What it covers |
+|---|---|---|
+| Python (`tests/`) | 88 | SQL safety (including every attack), guardrails, the loop with scripted models, streaming, the scorer, the build, the page and its headers, the limits and the API |
+| Components (`frontend/src/*.test.*`) | 20 | stream parsing, step updates, chart choice, sorting, refusals, schema clicks, history |
+| End to end (`frontend/e2e/`) | 1 | in Chrome: a question streams to a chart and table, and a write is blocked, with no security policy errors |
 
 ## Repository
 
@@ -82,8 +97,8 @@ The plain connection is the same SQLite with no checks, run on a throwaway copy 
 | `app/sqlguard.py` | The three SQL safety layers and the schema text for the prompt |
 | `app/guardrails.py` | Question and answer checks, limits |
 | `app/limits.py` | Per-address rate limit and daily budget |
-| `static/` | The chat page: HTML, styles and script |
+| `frontend/` | The React and TypeScript front end and its tests |
 | `app/llm.py` | Gemini backend, the replay backend used for evaluation, and the no-model backend |
 | `data/build_db.py`, `data/store.db` | The sample database and the script that builds it |
 | `eval/` | The question, attack and injection sets, the evaluation script and its results |
-| `tests/` | 80 tests: SQL safety (including every attack), guardrails, the loop with scripted models, the scorer, the build, the page and its headers, the limits and the API |
+| `tests/` | The Python tests |
