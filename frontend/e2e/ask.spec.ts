@@ -5,7 +5,7 @@ test("a question streams to an answer, and a write is blocked", async ({ page })
   page.on("console", (m) => m.text().includes("Content Security Policy") && cspErrors.push(m.text()));
   await page.goto("/");
 
-  await page.getByRole("button", { name: "What is the revenue for each product category?" }).click();
+  await page.getByRole("button", { name: /revenue for each product category/ }).click();
   await expect(page.locator(".steps pre")).toContainText("SELECT p.category");
   await expect(page.getByText("Passed the safety check, 4 rows")).toBeVisible();
   await expect(page.getByText("earns the most.")).toBeVisible();

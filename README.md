@@ -9,12 +9,12 @@ Status: working and tested. On the 40 evaluation questions, `gemini-3.5-flash-li
 ## What it has
 
 - **A React and TypeScript front end** (`frontend/`, built with Vite, served at `/`):
-  - **Streaming chat:** each query the model writes appears as it arrives, then the verdict of the safety check, then the answer. It streams one step at a time, not word by word.
+  - **Streaming chat:** each query the model writes appears as it arrives, then the verdict of the safety check, then the answer. It streams one step at a time, not word by word. The SQL is syntax-highlighted and can be copied.
   - **Results:** a table sortable by any column, which opens as a bar or line chart when the data suits one (2 to 30 rows with a label column and a number column).
   - **Schema browser:** a side panel of tables and columns; clicking one adds it to the question.
   - **Refusals:** says what stopped the request (input check, model declined, step limit, answer withheld) and shows each blocked query with its reason. It also says when rows were cut at the limit.
   - **History:** the last 20 questions, kept in the browser, each one click to ask again.
-  - No component or chart libraries (the script is 73 kB gzipped), no HTML injection, and a content security policy that blocks inline scripts and styles. Dark and light themes follow the device, and it works on phones.
+  - No component or chart libraries (the script is 74 kB gzipped), no HTML injection, and a content security policy that blocks inline scripts and styles. Dark and light themes follow the device, and it works on phones.
 - **API:** `POST /ask` takes `question` (1 to 2000 characters) and an optional `session_id` for short chat memory. It returns `answer`, `refused`, `category`, `sql`, `columns`, `rows`, `truncated`, `steps`, `queries_run` and `queries_blocked`. `POST /ask/stream` takes the same body and sends the loop as it runs, one JSON object per line (`thinking`, `sql`, `checked`, then `final`), under the same limits. `GET /schema` lists the tables (without the private column) and `GET /health` names the backend. Malformed requests return 422. A refusal is a normal 200 response with `refused: true` and a `category`.
 - **A sample database:** `data/store.db`, a made-up online store (200 customers, 40 products, 1,500 orders, 3,807 order lines over 2023 and 2024), built the same way every time by `data/build_db.py`. The `customers.email` column is private.
 - **A bounded loop** (`app/agent.py`): the model replies with one move at a time (run a query, answer, or refuse), sees the rows or the error of each query, and may fix a failing query. It has 4 steps, then the request is refused. An answer is only accepted after at least one query ran successfully.
@@ -85,7 +85,7 @@ The plain connection is the same SQLite with no checks, run on a throwaway copy 
 | Suite | Count | What it covers |
 |---|---|---|
 | Python (`tests/`) | 88 | SQL safety (including every attack), guardrails, the loop with scripted models, streaming, the scorer, the build, the page and its headers, the limits and the API |
-| Components (`frontend/src/*.test.*`) | 20 | stream parsing, step updates, chart choice, sorting, refusals, schema clicks, history |
+| Components (`frontend/src/*.test.*`) | 23 | stream parsing, step updates, SQL highlighting, chart choice, sorting, refusals, schema clicks, history |
 | End to end (`frontend/e2e/`) | 1 | in Chrome: a question streams to a chart and table, and a write is blocked, with no security policy errors |
 
 ## Repository

@@ -1,4 +1,6 @@
 import type { Step } from "../types";
+import Icon from "./Icon";
+import Sql from "./Sql";
 
 const rowCount = (n: number) => `${n} ${n === 1 ? "row" : "rows"}`;
 
@@ -15,13 +17,13 @@ export default function Steps({ steps, running }: { steps: Step[]; running: bool
   return (
     <ol className="steps">
       {steps.map((s) => (
-        <li key={s.step}>
+        <li key={s.step} className={s.status ?? "running"}>
+          <span className="dot">{s.status && <Icon name={s.status === "passed" ? "check" : "cross"} />}</span>
           {s.query === undefined ? (
             <p className="pending">Writing the next step…</p>
           ) : (
             <>
-              <div className="label">Query {s.step}</div>
-              <pre>{s.query}</pre>
+              <Sql query={s.query} label={`Query ${s.step}`} />
               <p className={`verdict ${s.status ?? "pending"}`}>{verdict(s)}</p>
             </>
           )}

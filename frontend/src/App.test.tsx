@@ -148,3 +148,12 @@ it("survives a browser whose scrollIntoView returns a promise", async () => {
   expect(screen.getByText("The lamp sold most.")).toBeInTheDocument();
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
+
+it("does not scroll the page before a question is asked", () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  server();
+  render(<App />);
+  expect(scroll).not.toHaveBeenCalled();
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});

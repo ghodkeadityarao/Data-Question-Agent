@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Icon from "./Icon";
 
 export interface Table {
   name: string;
@@ -31,7 +32,10 @@ export default function SchemaPanel({ onPick }: { onPick: (word: string) => void
 
   return (
     <section className="panel" aria-labelledby="schema-title">
-      <h2 id="schema-title">The database</h2>
+      <h2 id="schema-title">
+        <Icon name="database" />
+        The database
+      </h2>
       <p className="small">Made-up data for 2023 and 2024. Click a name to add it to your question.</p>
       {failed && <p className="small">The table list could not be loaded.</p>}
       {!failed && !tables && <p className="small">Loading tables…</p>}
@@ -39,6 +43,7 @@ export default function SchemaPanel({ onPick }: { onPick: (word: string) => void
         {tables?.map((t) => (
           <li key={t.name}>
             <button type="button" className="tablename" onClick={() => onPick(t.name)}>
+              <Icon name="table" />
               {t.name}
             </button>
             <ul>

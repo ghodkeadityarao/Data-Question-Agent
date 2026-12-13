@@ -1,4 +1,5 @@
 import type { Answer } from "../types";
+import Icon from "./Icon";
 
 const KINDS: Record<string, [string, string]> = {
   injection: ["Blocked by the input check", "The question never reached the model."],
@@ -16,7 +17,10 @@ export default function Refusal({ answer }: { answer: Answer }) {
   const [title, why] = KINDS[answer.category] ?? ["Refused", ""];
   return (
     <div className="refusal" role="status">
-      <strong>{title}</strong>
+      <strong>
+        <Icon name="alert" />
+        {title}
+      </strong>
       <p>{answer.answer}</p>
       <p className="small">
         {why}

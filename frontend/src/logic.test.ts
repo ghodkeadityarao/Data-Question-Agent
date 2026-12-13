@@ -1,5 +1,6 @@
 import { streamAsk } from "./api";
 import { chartFor } from "./chart";
+import { highlight } from "./highlight";
 import { loadHistory, MAX_SAVED, remember, saveHistory } from "./history";
 import { applyEvent } from "./turn";
 import type { StreamEvent, Turn } from "./types";
@@ -116,5 +117,24 @@ describe("history", () => {
     expect(loadHistory()).toEqual(["a"]);
     localStorage.setItem("dqa.history", "{not json");
     expect(loadHistory()).toEqual([]);
+  });
+});
+
+describe("highlight", () => {
+  const sql = "SELECT COUNT(*) AS n FROM orders WHERE status = 'returned' LIMIT 5";
+
+  it("colours keywords, functions, strings and numbers", () => {
+    const tokens = highlight(sql);
+    const of = (kind: string) => tokens.filter((t) => t.kind === kind).map((t) => t.text);
+    expect(of("keyword")).toEqual(["SELECT", "AS", "FROM", "WHERE", "LIMIT"]);
+    expect(of("function")).toEqual(["COUNT"]);
+    expect(of("string")).toEqual(["'returned'"]);
+    expect(of("number")).toEqual(["5"]);
+  });
+
+  it("never changes the text", () => {
+    for (const q of [sql, "select 'it''s', t1.x\nfrom t1", "-- <b>x</b> ; é"]) {
+      expect(highlight(q).map((t) => t.text).join("")).toBe(q);
+    }
   });
 });

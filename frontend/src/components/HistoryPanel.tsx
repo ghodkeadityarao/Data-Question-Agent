@@ -1,3 +1,5 @@
+import Icon from "./Icon";
+
 interface Props {
   questions: string[];
   disabled: boolean;
@@ -8,7 +10,10 @@ interface Props {
 export default function HistoryPanel({ questions, disabled, onAsk, onClear }: Props) {
   return (
     <section className="panel" aria-labelledby="history-title">
-      <h2 id="history-title">History</h2>
+      <h2 id="history-title">
+        <Icon name="clock" />
+        History
+      </h2>
       {questions.length === 0 ? (
         <p className="small">Questions you ask are saved in this browser.</p>
       ) : (
