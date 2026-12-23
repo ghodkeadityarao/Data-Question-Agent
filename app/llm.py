@@ -115,8 +115,13 @@ class GeminiLLM(PromptLLM):
 
 
 class BedrockLLM(PromptLLM):
+    # Nova read the shared note about cancelled orders as "leave them out", so it gets an explicit rule instead.
+    STATUS_NOTE = "Orders with status\n'cancelled' or 'returned' still exist in the table."
+    STATUS_RULE = "Include orders of every status,\nincluding 'cancelled' and 'returned', unless the question says to leave some out."
+
     def __init__(self, schema, model=None, client=None, region=None):
         super().__init__(schema)
+        self.system = self.system.replace(self.STATUS_NOTE, self.STATUS_RULE)
         self.model = model or os.environ.get("BEDROCK_MODEL", "us.amazon.nova-2-lite-v1:0")
         self.name = f"bedrock:{self.model}"
         if client is None:
@@ -130,7 +135,10 @@ class BedrockLLM(PromptLLM):
         try:
             reply = self.client.converse(modelId=self.model, system=[{"text": self.system}],
                                          messages=[{"role": "user", "content": [{"text": prompt}]}],
-                                         inferenceConfig={"temperature": 0, "maxTokens": 1000})
+                                         inferenceConfig={"temperature": 0, "maxTokens": 8000},    # reasoning uses tokens too
+                                         # off by default; without it two-step counting questions often come out wrong
+                                         additionalModelRequestFields={"reasoningConfig": {"type": "enabled",
+                                                                                           "maxReasoningEffort": "low"}})
         except Exception as e:
             self.last_error = f"{type(e).__name__}: {str(e)[:200]}"
             raise

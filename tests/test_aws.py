@@ -60,6 +60,9 @@ def test_bedrock_sends_the_schema_as_the_system_prompt_and_reads_the_move():
     assert "orders(id INTEGER)" in call["system"][0]["text"]
     assert "Question: How many?" in call["messages"][0]["content"][0]["text"]
     assert call["inferenceConfig"]["temperature"] == 0
+    assert call["additionalModelRequestFields"]["reasoningConfig"] == {"type": "enabled", "maxReasoningEffort": "low"}
+    assert "unless the question says to leave some out" in call["system"][0]["text"]
+    assert "still exist in the table" not in call["system"][0]["text"]
 
 
 def test_bedrock_failure_is_an_error_move_with_a_reason():

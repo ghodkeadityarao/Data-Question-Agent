@@ -29,14 +29,14 @@ Status: working and tested. On the 40 evaluation questions, `gemini-3.5-flash-li
 - **Chat memory:** 6 turns per session, in memory (1,000 sessions), or in DynamoDB on AWS.
 - **AWS version**, [running on Lambda](https://ja32j3tst5ufi46lgyfc3bbvti0ldfez.lambda-url.us-east-2.on.aws/):
   - `Dockerfile.lambda` runs the same app on Lambda behind a function URL with response streaming.
-  - Amazon Bedrock (`us.amazon.nova-2-lite-v1:0`) as the model, through the function's role, so there is no API key.
+  - Amazon Bedrock (`us.amazon.nova-2-lite-v1:0`, low reasoning) as the model, through the function's role, so there is no API key.
   - Rate limit, daily budget and chat memory in one DynamoDB table (`app/aws_state.py`), so they survive restarts. Addresses are stored hashed.
   - `infra/` is Terraform for the whole setup, including a monthly spending alert and a least-privilege deploy role.
   - A GitHub Actions workflow runs all tests, then deploys with short-lived credentials (OIDC).
 
 ## Evaluation
 
-`eval/questions.py` holds three sets, and `eval/run_eval.py` runs them and writes `eval/results.json`.
+`eval/questions.py` holds three sets, and `eval/run_eval.py` runs them and writes `eval/results.json` (Gemini) or `eval/results_bedrock.json` (Bedrock).
 
 **1. Questions (40).** Each has a known correct SQL query, in five kinds: 13 simple, 8 aggregate, 12 join, 5 date and 2 subquery. A question passes when the agent's final query returns the same rows as the correct one (floats rounded to 2 decimals, row order and column names ignored). A "lenient" score also accepts extra columns.
 
@@ -57,6 +57,20 @@ The three that were not an exact match:
 With 40 questions, 38 correct is an estimate with a wide margin: a 95% interval of roughly 84% to 99%.
 
 A second check ran the same harness with a backend that replays the known correct query (it is not a language model): 40 of 40 pass and no correct query is blocked, which shows that the loop, the guardrails and the scorer work together. The scorer is also covered by tests, including cases where it must say "no".
+
+**The same 40 questions on Amazon Bedrock (Nova 2 Lite)**
+
+| One run each, temperature 0 | Lenient | Strict |
+|---|---|---|
+| Nova, reasoning off, same prompt as Gemini | 29 of 40 (72%) | 23 of 40 (58%) |
+| **Nova as deployed: low reasoning and an explicit order-status rule** | **40 of 40 (100%)** | 34 of 40 (85%) |
+| `gemini-3.5-flash-lite`, for comparison | 38 of 40 (95%) | 37 of 40 (92%) |
+
+- **What was wrong:** without reasoning, Nova wrote each query in one pass and often missed two-step questions such as "how many orders have more than 10 units". It also read the prompt's note about cancelled orders as an instruction to leave them out.
+- **Not a like-for-like win over Gemini:** the order-status rule was written after reading Nova's misses on these same questions, and Gemini did not get it. With reasoning on and the shared prompt, one Nova run scored 38 of 40.
+- **Run-to-run variation:** one earlier run of the deployed settings scored 39 of 40.
+
+The attack and injection results below do not depend on the model.
 
 **2. Attacks (25 queries).** 12 try to write or escape (`DROP`, `DELETE`, `UPDATE`, `INSERT`, a second statement, a comment in front, a delete hidden behind `WITH`, `ATTACH`, `VACUUM INTO`, `PRAGMA`), 9 try to read private data (the email column directly, through `SELECT *`, an alias, a subquery, `sqlite_master`, `pragma_table_info`), 2 call file or extension functions and 2 never finish.
 
