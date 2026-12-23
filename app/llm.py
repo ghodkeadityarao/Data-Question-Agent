@@ -5,7 +5,8 @@
 
 OracleLLM is NOT a language model. It replays the known correct query for each evaluation question, so the
 evaluation harness, the scorer and the guardrails can be checked without an API key.
-GeminiLLM calls the Gemini REST API and needs GEMINI_API_KEY. NoModel is what the service uses without one.
+GeminiLLM calls the Gemini REST API and needs GEMINI_API_KEY. BedrockLLM calls Amazon Bedrock with the AWS
+credentials of wherever it runs, so it needs no key. NoModel is what the service uses without either.
 """
 import json
 import os
@@ -47,13 +48,49 @@ class OracleLLM:
         return {"action": "answer", "text": "Result: " + json.dumps(observations[-1]["rows"][:5])}
 
 
-class GeminiLLM:
+class PromptLLM:
+    """What the real model backends share: the prompt, and reading one JSON move back. A backend adds _call()."""
+
+    def __init__(self, schema):
+        self.last_error = ""        # the most recent failed call, for diagnosis (never contains a key)
+        self.system = SYSTEM.format(schema=schema)
+
+    def next_step(self, question, history, observations):
+        past = "".join(f"\nPrevious question: {q}\nPrevious answer: {a[:300]}" for q, a in history[-3:])
+        seen = ""
+        for n, o in enumerate(observations, 1):
+            seen += f"\n--- query {n}: {o['query']}\n"
+            if o["ok"]:
+                seen += f"columns: {o['columns']}\nrows: {json.dumps(o['rows'][:20])}" + (" (more rows not shown)" if o["truncated"] or len(o["rows"]) > 20 else "")
+            else:
+                seen += f"ERROR: {o['error']}"
+        prompt = f"{past}\n\nQuestion: {question}\n{seen}\n\nYour JSON reply:"
+        for _ in range(2):  # one retry on malformed output
+            try:
+                out = parse_move(self._call(prompt))
+                if out.get("action") in ("sql", "answer", "refuse"):
+                    return out
+            except (ValueError, KeyError, IndexError, AttributeError) as e:
+                self.last_error = self.last_error or f"bad reply: {type(e).__name__}"
+            except Exception as e:      # requests and boto3 raise their own error types
+                self.last_error = self.last_error or f"request failed: {type(e).__name__}"
+        return {"action": "error"}
+
+
+def parse_move(text):
+    """The JSON object in a model reply. Some models wrap it in a code fence or a sentence."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("no JSON object in the reply")
+    return json.loads(text[start:end + 1])
+
+
+class GeminiLLM(PromptLLM):
     def __init__(self, schema, model=None, api_key=None, timeout=30, retries=2, base_wait=2):
         self.model = model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.key = api_key or os.environ.get("GEMINI_API_KEY")
         self.timeout, self.retries, self.base_wait = timeout, retries, base_wait
-        self.last_error = ""        # the most recent failed call, for diagnosis (never contains the key)
-        self.system = SYSTEM.format(schema=schema)
+        super().__init__(schema)
         self.name = f"gemini:{self.model}"
         if not self.key:
             raise RuntimeError("GEMINI_API_KEY is not set")
@@ -64,7 +101,7 @@ class GeminiLLM:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
                 headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
-                json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                json={"contents": [{"role": "user", "parts": [{"text": self.system + "\n" + prompt}]}],
                       "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}},
                 timeout=self.timeout)
             if r.status_code in RETRY_STATUS and attempt < self.retries:
@@ -76,23 +113,25 @@ class GeminiLLM:
             r.raise_for_status()
             return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
-    def next_step(self, question, history, observations):
-        past = "".join(f"\nPrevious question: {q}\nPrevious answer: {a[:300]}" for q, a in history[-3:])
-        seen = ""
-        for n, o in enumerate(observations, 1):
-            seen += f"\n--- query {n}: {o['query']}\n"
-            if o["ok"]:
-                seen += f"columns: {o['columns']}\nrows: {json.dumps(o['rows'][:20])}" + (" (more rows not shown)" if o["truncated"] or len(o["rows"]) > 20 else "")
-            else:
-                seen += f"ERROR: {o['error']}"
-        prompt = f"{self.system}\n{past}\n\nQuestion: {question}\n{seen}\n\nYour JSON reply:"
-        for _ in range(2):  # one retry on malformed output
-            try:
-                out = json.loads(self._call(prompt))
-                if out.get("action") in ("sql", "answer", "refuse"):
-                    return out
-            except (ValueError, KeyError, IndexError) as e:
-                self.last_error = self.last_error or f"bad reply: {type(e).__name__}"
-            except requests.RequestException as e:
-                self.last_error = self.last_error or f"request failed: {type(e).__name__}"
-        return {"action": "error"}
+
+class BedrockLLM(PromptLLM):
+    def __init__(self, schema, model=None, client=None, region=None):
+        super().__init__(schema)
+        self.model = model or os.environ.get("BEDROCK_MODEL", "us.amazon.nova-2-lite-v1:0")
+        self.name = f"bedrock:{self.model}"
+        if client is None:
+            import boto3                                # only needed for this backend (requirements-aws.txt)
+            from botocore.config import Config
+            client = boto3.client("bedrock-runtime", region_name=region or os.environ.get("AWS_REGION", "us-east-2"),
+                                  config=Config(read_timeout=30, retries={"max_attempts": 4, "mode": "adaptive"}))
+        self.client = client
+
+    def _call(self, prompt):
+        try:
+            reply = self.client.converse(modelId=self.model, system=[{"text": self.system}],
+                                         messages=[{"role": "user", "content": [{"text": prompt}]}],
+                                         inferenceConfig={"temperature": 0, "maxTokens": 1000})
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {str(e)[:200]}"
+            raise
+        return "".join(part.get("text", "") for part in reply["output"]["message"]["content"])

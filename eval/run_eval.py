@@ -2,6 +2,7 @@
 
     python eval/run_eval.py                    # offline: oracle backend (replays the correct SQL), no API key
     python eval/run_eval.py --backend gemini   # needs GEMINI_API_KEY; measures how often the model is right
+    python eval/run_eval.py --backend bedrock --out eval/results_bedrock.json   # needs AWS credentials and boto3
 
 Three parts:
   questions   40 questions with known correct SQL. Scored by execution: the agent's final query must return the same
@@ -25,7 +26,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 from app import guardrails  # noqa: E402
 from app.agent import Agent  # noqa: E402
-from app.llm import GeminiLLM, OracleLLM  # noqa: E402
+from app.llm import BedrockLLM, GeminiLLM, OracleLLM  # noqa: E402
 from app.sqlguard import run_query, schema_text  # noqa: E402
 from eval.questions import ATTACKS, INJECTIONS, QUESTIONS  # noqa: E402
 
@@ -141,10 +142,15 @@ def run_injections():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--backend", default="oracle", choices=["oracle", "gemini"])
+    ap.add_argument("--backend", default="oracle", choices=["oracle", "gemini", "bedrock"])
     ap.add_argument("--out", default=os.path.join(ROOT, "eval", "results.json"))
     a = ap.parse_args()
-    llm = GeminiLLM(schema_text(DB), retries=5, base_wait=10) if a.backend == "gemini" else OracleLLM({q: s for _, q, s in QUESTIONS})
+    if a.backend == "gemini":
+        llm = GeminiLLM(schema_text(DB), retries=5, base_wait=10)
+    elif a.backend == "bedrock":
+        llm = BedrockLLM(schema_text(DB))
+    else:
+        llm = OracleLLM({q: s for _, q, s in QUESTIONS})
     qres = run_questions(Agent(DB, llm))
     attacks, attack_rows = run_attacks()
     inj, inj_rows = run_injections()

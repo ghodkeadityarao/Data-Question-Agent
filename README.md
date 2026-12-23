@@ -26,7 +26,13 @@ Status: working and tested. On the 40 evaluation questions, `gemini-3.5-flash-li
 - **Model backends** (`app/llm.py`): Gemini over its REST API (`gemini-3.5-flash-lite` by default, set with `GEMINI_MODEL`, key in `GEMINI_API_KEY`), with a system prompt that lists the tables without the private column. Without a key the service starts, and `/ask` returns a `model_error` refusal.
 - **Protection for the model key:** 15 questions per minute per network address (set `REQUESTS_PER_MINUTE`) and a shared budget of 1,000 questions per day (`QUESTIONS_PER_DAY`), both answered with a clear 429 message. Invalid requests do not count. Behind a proxy (`TRUST_PROXY=1`, the Docker default) the address the proxy added to `X-Forwarded-For` is used.
 - **Docker image:** a Node stage builds the front end, then `python:3.12-slim` serves it. It runs as a non-root user, listens on the `PORT` the host provides (8000 by default).
-- **Chat memory:** in memory only, 6 turns per session and 1,000 sessions.
+- **Chat memory:** 6 turns per session, in memory (1,000 sessions), or in DynamoDB on AWS.
+- **AWS version**, [running on Lambda](https://ja32j3tst5ufi46lgyfc3bbvti0ldfez.lambda-url.us-east-2.on.aws/):
+  - `Dockerfile.lambda` runs the same app on Lambda behind a function URL with response streaming.
+  - Amazon Bedrock (`us.amazon.nova-2-lite-v1:0`) as the model, through the function's role, so there is no API key.
+  - Rate limit, daily budget and chat memory in one DynamoDB table (`app/aws_state.py`), so they survive restarts. Addresses are stored hashed.
+  - `infra/` is Terraform for the whole setup, including a monthly spending alert and a least-privilege deploy role.
+  - A GitHub Actions workflow runs all tests, then deploys with short-lived credentials (OIDC).
 
 ## Evaluation
 
@@ -84,7 +90,7 @@ The plain connection is the same SQLite with no checks, run on a throwaway copy 
 
 | Suite | Count | What it covers |
 |---|---|---|
-| Python (`tests/`) | 88 | SQL safety (including every attack), guardrails, the loop with scripted models, streaming, the scorer, the build, the page and its headers, the limits and the API |
+| Python (`tests/`) | 98 | SQL safety (including every attack), guardrails, the loop with scripted models, streaming, the scorer, the build, the page and its headers, the limits, the API, and the Bedrock and DynamoDB code with stand-ins |
 | Components (`frontend/src/*.test.*`) | 23 | stream parsing, step updates, SQL highlighting, chart choice, sorting, refusals, schema clicks, history |
 | End to end (`frontend/e2e/`) | 1 | in Chrome: a question streams to a chart and table, and a write is blocked, with no security policy errors |
 

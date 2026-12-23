@@ -1,0 +1,58 @@
+name: Test and deploy to AWS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci && npm test && npm run build
+        working-directory: frontend
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: npx playwright install chrome && npm run e2e
+        working-directory: frontend
+        env:
+          PYTHON: python
+
+  deploy:
+    needs: test
+    # Skipped until the AWS_DEPLOY_ROLE_ARN repository variable is set (its value is the deploy_role_arn output of infra/).
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NAME: data-question-agent
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-2
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - name: Build, push and update the function
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/data-question-agent:${{ github.sha }}
+        run: |
+          docker build --platform linux/amd64 --provenance=false -f Dockerfile.lambda -t "$IMAGE" .
+          docker push "$IMAGE"
+          aws lambda update-function-code --function-name "$NAME" --image-uri "$IMAGE" > /dev/null
+          aws lambda wait function-updated --function-name "$NAME"
